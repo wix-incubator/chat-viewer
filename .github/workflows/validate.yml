@@ -23,13 +23,14 @@ jobs:
       - name: ⚙️ Setup Node
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
-          node-version: current
+          node-version: 24
           cache: yarn
 
       - name: 📦 Install Dependencies
         run: NPQ_PKG_MGR=yarn npx npq install
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          NPQ_ALLOW_NON_INTERACTIVE_INSTALL: 'true'
 
       - name: 🔍 Run Linter
         run: yarn lint
