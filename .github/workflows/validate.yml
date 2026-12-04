@@ -30,7 +30,7 @@ jobs:
         run: NPQ_PKG_MGR=yarn npx npq install
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          NPQ_ALLOW_NON_INTERACTIVE_INSTALL: "true"
+          NPQ_ALLOW_NON_INTERACTIVE_INSTALL: 'true'
 
       - name: 🔍 Run Linter
         run: yarn lint

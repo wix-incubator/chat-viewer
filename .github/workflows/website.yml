@@ -40,7 +40,7 @@ jobs:
       - name: 📦 Install Dependencies
         run: NPQ_PKG_MGR=yarn npx npq install
         env:
-          NPQ_ALLOW_NON_INTERACTIVE_INSTALL: "true"
+          NPQ_ALLOW_NON_INTERACTIVE_INSTALL: 'true'
 
       - name: 🏗️ Build Website
         run: yarn build:website
