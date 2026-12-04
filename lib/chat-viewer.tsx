@@ -51,6 +51,8 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     className,
     scrollerStyle,
     scrollerClassName,
+    scrollerRef,
+    getKey,
     alignment,
     overscan,
     bufferSize,
@@ -73,12 +75,16 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     onAtBottom,
     onPrefixDisplay,
     onSuffixDisplay,
+    onContentResize,
   } = useProps<M>(props);
   const handle = ref as Ref<ChatViewerHandle<M>>;
   const virtualizerHandle = useRef<VirtualizerHandle>(null);
   const [atTop, setAtTop] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
-  const { prepended: older, appended: newer } = useCompareMessages(messages);
+  const { prepended: older, appended: newer } = useCompareMessages(
+    messages,
+    getKey,
+  );
   const reverse = alignment === 'bottom';
 
   /*
@@ -106,11 +112,15 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     () => [
       ...(prefixItem ? [prefixItem] : []),
       ...messages.map((message, index, messages) =>
-        toItem<M>(message.id, renderMessage(message, index, messages)),
+        toItem<M>(
+          message.id,
+          renderMessage(message, index, messages),
+          getKey?.(message),
+        ),
       ),
       ...(suffixItem ? [suffixItem] : []),
     ],
-    [messages, prefixItem, renderMessage, suffixItem],
+    [messages, prefixItem, renderMessage, suffixItem, getKey],
   );
 
   const [idsToIndexes, indexesToIds] = useMemo<
@@ -355,6 +365,65 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     }
   }, [handlers, newer, onNewerMessages]);
 
+  const scrollerElement = useRef<HTMLDivElement | null>(null);
+  const setScrollerElement = useCallback(
+    (element: HTMLDivElement | null) => {
+      scrollerElement.current = element;
+      if (typeof scrollerRef === 'function') {
+        scrollerRef(element);
+      } else if (scrollerRef) {
+        scrollerRef.current = element;
+      }
+    },
+    [scrollerRef],
+  );
+
+  /*
+    The content can change its size without a change of the messages list:
+    a streamed message grows, an image loads, a message expands.
+    The virtualizer sets the size of its container (the last child of the scroller)
+    after it measured the items, so we observe that container.
+  */
+  /*
+    The content size at which the chat was last known to be at the bottom:
+    `null` before the first scroll event, `undefined` after the user scrolled away.
+    `atBottom` comes from scroll events, and the scroll event of our own "scroll to bottom"
+    can arrive after the content grew again. This value does not have that race.
+  */
+  const bottomSize = useRef<number | null | undefined>(null);
+  const contentResize = useRef({ handlers, onContentResize });
+  useEffect(() => {
+    contentResize.current = { handlers, onContentResize };
+  }, [handlers, onContentResize]);
+
+  useEffect(() => {
+    const content = scrollerElement.current?.lastElementChild;
+    if (!content || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    let size: number | undefined;
+    const observer = new ResizeObserver(() => {
+      const nextSize = virtualizerHandle.current?.scrollSize;
+      const resized = size !== undefined && nextSize !== size;
+      size = nextSize;
+      if (resized) {
+        const { handlers, onContentResize } = contentResize.current;
+        const atBottom =
+          bottomSize.current === null
+            ? handlers.atBottom
+            : bottomSize.current !== undefined;
+        // Same handle (its getters included), with `atBottom` from before the change.
+        onContentResize(
+          Object.create(handlers, {
+            atBottom: { value: atBottom, enumerable: true },
+          }) as ChatViewerHandle<M>,
+        );
+      }
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
   const handleScroll = useCallback(
     (offset: number) => {
       void onScroll?.(offset);
@@ -364,6 +433,15 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
 
         setAtTop(isAtTop(offset));
         setAtBottom(isAtBottom(offset, scrollSize, viewportSize));
+
+        if (isAtBottom(offset, scrollSize, viewportSize)) {
+          bottomSize.current = scrollSize;
+        } else if (
+          typeof bottomSize.current !== 'number' ||
+          !isAtBottom(offset, bottomSize.current, viewportSize)
+        ) {
+          bottomSize.current = undefined;
+        }
 
         const historyEndReached = offset < historyEndOffset;
         const viewportHasSize = viewportSize > 0;
@@ -390,6 +468,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
   return (
     <div style={style} className={className}>
       <div
+        ref={setScrollerElement}
         className={scrollerClassName}
         style={vListStyle}
         onWheel={onWheel}
@@ -405,8 +484,8 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
           onScroll={handleScroll}
           onScrollEnd={onScrollEnd}
         >
-          {items.map(({ id, element }) => (
-            <Fragment key={id}>{element}</Fragment>
+          {items.map(({ key, element }) => (
+            <Fragment key={key}>{element}</Fragment>
           ))}
         </Virtualizer>
       </div>

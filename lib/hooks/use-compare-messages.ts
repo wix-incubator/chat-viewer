@@ -14,14 +14,16 @@ type CompareResult<M = IdentifiableMessage> = {
   NOTE: We assume that the messages are either prepended or appended.
   NOTE: It doesn't detect change in the middle of the array.
   NOTE: It doesn't detect change when first or last message's id is changed.
+  NOTE: With `getKey` it compares the keys, so a message that changes its id and keeps its key is not a change.
 */
 export function useCompareMessages<M extends IdentifiableMessage>(
   messages: M[],
+  getKey: (message: M) => string | number = message => message.id,
 ): CompareResult<M> {
   const previousMessages = useRef<M[]>([]);
 
-  const oldIds = previousMessages.current.map(m => m.id);
-  const newIds = messages.map(m => m.id);
+  const oldIds = previousMessages.current.map(getKey);
+  const newIds = messages.map(getKey);
 
   // Update the previous messages reference
   // After this point we operate with ids of messages

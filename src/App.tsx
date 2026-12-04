@@ -3,6 +3,7 @@ import { faker } from '@faker-js/faker';
 import {
   ChatViewer,
   ChatViewerHandle,
+  followAtBottom,
   followEveryMessage,
   followMessagesAtBottom,
   followMessagesBy,
@@ -14,6 +15,8 @@ const WIX_ICON = 'https://simpleicons.org/icons/wix.svg';
 
 interface Message {
   id: string;
+  /** Stays the same when the server replaces the optimistic `id`. */
+  clientId?: string;
   role: 'user' | 'assistant';
   content: string;
   name?: string;
@@ -56,7 +59,6 @@ function generateMessages(n: number): Message[] {
 function Message(props: Message) {
   return (
     <div
-      key={props.id}
       tabIndex={0}
       className={[classes.message, classes[props.role]].join(' ')}
     >
@@ -86,6 +88,7 @@ function App() {
   const [tall, setTall] = useState(true);
   const [followStrategy, setFollowStrategy] =
     useState<FollowStrategy>('always');
+  const [followResize, setFollowResize] = useState(true);
 
   const styles = useMemo(
     () => ({
@@ -116,6 +119,40 @@ function App() {
     setMessages(prev => [...generateMessages(n), ...prev]);
   const appendMessages = (n: number) =>
     setMessages(prev => [...prev, ...generateMessages(n)]);
+
+  // A reply that grows in place, and gets its final id when it is complete.
+  const streamReply = () => {
+    const reply: Message = {
+      ...assistantMessage(),
+      clientId: faker.string.alphanumeric(10),
+      content: '',
+    };
+    const words = faker.lorem.sentences(12).split(' ');
+    setMessages(prev => [...prev, reply]);
+
+    let count = 0;
+    const timer = setInterval(() => {
+      count += 3;
+      const done = count >= words.length;
+      setMessages(prev =>
+        prev.map(message =>
+          message.clientId === reply.clientId
+            ? {
+                ...message,
+                id: done ? faker.string.alphanumeric(10) : message.id,
+                content: words.slice(0, count).join(' '),
+              }
+            : message,
+        ),
+      );
+      if (done) clearInterval(timer);
+    }, 80);
+  };
+
+  const onContentResize = useMemo(
+    () => (followResize ? followAtBottom<Message>() : undefined),
+    [followResize],
+  );
 
   const loadHistory = useCallback(() => {
     if (isLoadingHistory) return;
@@ -161,6 +198,10 @@ function App() {
             <button onClick={() => appendMessages(1000)}>1000</button>
           </div>
           <div className={classes.field}>
+            <p>stream</p>
+            <button onClick={streamReply}>Reply</button>
+          </div>
+          <div className={classes.field}>
             <p>clear</p>
             <button onClick={() => setMessages([])}>Clear</button>
           </div>
@@ -182,6 +223,14 @@ function App() {
               <option value="only-received">Only received</option>
             </select>
           </div>
+          <div className={classes.field}>
+            <p>follow content resize</p>
+            <input
+              type="checkbox"
+              checked={followResize}
+              onChange={e => setFollowResize(e.target.checked)}
+            />
+          </div>
         </div>
 
         <div className={classes.group}>
@@ -202,7 +251,9 @@ function App() {
           overscan={10}
           messages={messages}
           renderMessage={message => <Message {...message} />}
+          getKey={message => message.clientId ?? message.id}
           onNewerMessages={onNewMessages}
+          onContentResize={onContentResize}
           prefix={isLoadingHistory ? <Loader /> : null}
           historyEndOffset={100}
           onHistoryEndReached={loadHistory}
