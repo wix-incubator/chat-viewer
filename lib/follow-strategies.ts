@@ -1,4 +1,5 @@
 import type {
+  PinOpts,
   ScrollToItemOpts,
   ChatCallback,
   IdentifiableMessage,
@@ -24,7 +25,7 @@ export function followAtBottom<M extends IdentifiableMessage>(
   opts: ScrollToItemOpts = DEFAULT_SCROLL_OPTS,
 ): ChatCallback<M> {
   return chat => {
-    if (chat.atBottom) {
+    if (chat.atBottom && chat.pinnedId === undefined) {
       return requestAnimationFrame(() => chat.scrollToBottom(opts));
     }
   };
@@ -95,7 +96,7 @@ export function followMessagesAtBottom<M extends IdentifiableMessage>(
   opts: ScrollToItemOpts = DEFAULT_SCROLL_OPTS,
 ): OnMessagesCallback<M> {
   return chat => {
-    if (chat.atBottom) {
+    if (chat.atBottom && chat.pinnedId === undefined) {
       return requestAnimationFrame(() => chat.scrollToBottom(opts));
     }
   };
@@ -146,8 +147,48 @@ export function followSuffixAtBottom<M extends IdentifiableMessage>(
   opts: ScrollToItemOpts = DEFAULT_SCROLL_OPTS,
 ): OnAffixCallback<M> {
   return (chat, suffixVisible) => {
-    if (suffixVisible && chat.atBottom) {
+    if (suffixVisible && chat.atBottom && chat.pinnedId === undefined) {
       return requestAnimationFrame(() => chat.scrollToBottom(opts));
     }
+  };
+}
+
+/**
+ * Pins a new message that matches the condition to the top of the viewport and leaves room under it.
+ * The content that comes after the message fills the room, so it does not move the list.
+ * This is the typical behavior of AI chat apps: the question of the user goes to the top,
+ * and the streamed answer grows under it.
+ * Other new messages scroll the chat to the bottom when the chat is at the bottom.
+ * While a message is pinned, the follow strategies do not scroll the chat.
+ *
+ * @example
+ * ```tsx
+ * <ChatViewer
+ *   messages={messages}
+ *   renderMessage={renderMessage}
+ *   onNewerMessages={pinMessagesBy(message => message.role === 'user', {
+ *     offset: 12,
+ *     smooth: true,
+ *   })}
+ * />
+ * ```
+ *
+ * @param shouldPin - A function that determines if a received message is pinned. The last one that matches is pinned.
+ * @param pinOpts - {@link PinOpts} options for the pinned message
+ * @param opts - {@link ScrollToItemOpts} options for the scroll to the other messages
+ * @returns {OnMessagesCallback<M>} A callback that performs the pin or the scroll action.
+ */
+export function pinMessagesBy<M extends IdentifiableMessage>(
+  shouldPin: (message: M) => boolean,
+  pinOpts?: PinOpts,
+  opts: ScrollToItemOpts = DEFAULT_SCROLL_OPTS,
+): OnMessagesCallback<M> {
+  return (chat, newMessages) => {
+    const pinned = newMessages.filter(shouldPin);
+    const message = pinned[pinned.length - 1];
+    if (message) {
+      return chat.pin(message.id, pinOpts);
+    }
+    return followMessagesAtBottom<M>(opts)(chat, newMessages);
   };
 }

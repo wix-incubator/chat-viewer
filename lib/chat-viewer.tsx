@@ -19,7 +19,12 @@ import {
   Virtualizer,
 } from 'virtua';
 
-import { useProps, useCompareMessages, useSeenIdsTracking } from './hooks';
+import {
+  useProps,
+  useCompareMessages,
+  useSeenIdsTracking,
+  usePinnedMessage,
+} from './hooks';
 import { IDX_NOT_FOUND, PREFIX_ID, SUFFIX_ID } from './const';
 import type {
   MessageId,
@@ -27,6 +32,7 @@ import type {
   ChatViewerPropsWithRef,
   ChatViewerProps,
   IdentifiableMessage,
+  PinOpts,
 } from './types';
 import {
   getFirstMappedIndexInRange,
@@ -42,6 +48,16 @@ import {
  * ChatViewer component with forwarded ref.
  * @internal
  */
+/*
+  The room under a pinned message. Not a scroll anchor: the browser would scroll the list
+  to keep the spacer in place each time the content above it grows.
+*/
+const PIN_SPACER_STYLE: CSSProperties = {
+  flex: 'none',
+  height: 0,
+  overflowAnchor: 'none',
+};
+
 function ChatViewerWithRef<M extends IdentifiableMessage>(
   props: ChatViewerProps<M>,
   ref: Ref<ChatViewerHandle<M>>,
@@ -53,6 +69,8 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     scrollerClassName,
     scrollerRef,
     getKey,
+    pinnedId,
+    pinOpts,
     alignment,
     overscan,
     bufferSize,
@@ -76,9 +94,12 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     onPrefixDisplay,
     onSuffixDisplay,
     onContentResize,
+    onUnpin,
   } = useProps<M>(props);
   const handle = ref as Ref<ChatViewerHandle<M>>;
   const virtualizerHandle = useRef<VirtualizerHandle>(null);
+  const scrollerElement = useRef<HTMLDivElement | null>(null);
+  const spacerElement = useRef<HTMLDivElement | null>(null);
   const [atTop, setAtTop] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
   const { prepended: older, appended: newer } = useCompareMessages(
@@ -137,17 +158,83 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     ];
   }, [messages, prefixItem]);
 
+  // A pinned message is found by its key, so it stays pinned when its id changes.
+  const [idsToKeys, keysToIndexes] = useMemo<
+    [Map<M['id'], string | number>, Map<string | number, number>]
+  >(() => {
+    const prefixOffset = prefixItem ? 1 : 0;
+    const keyOf = (message: M) => (getKey ? getKey(message) : message.id);
+    return [
+      new Map(messages.map(message => [message.id, keyOf(message)])),
+      new Map(
+        messages.map((message, index) => [
+          keyOf(message),
+          index + prefixOffset,
+        ]),
+      ),
+    ];
+  }, [messages, prefixItem, getKey]);
+
+  const releasePin = useRef(() => {});
+  const onPinRelease = useCallback(() => releasePin.current(), []);
+  const pinned = usePinnedMessage({
+    virtualizerHandle,
+    scrollerElement,
+    spacerElement,
+    keysToIndexes,
+    onRelease: onPinRelease,
+  });
+  const { pin, unpin, anchorIndex, anchorKey, room: pinRoom } = pinned;
+  const heldPinnedId =
+    pinned.held && anchorIndex !== undefined
+      ? (indexesToIds.get(anchorIndex) as M['id'] | undefined)
+      : undefined;
+
+  const pinById = useCallback(
+    (id: M['id'], opts?: PinOpts) => {
+      const key = idsToKeys.get(id);
+      if (key !== undefined) {
+        pin(key, opts);
+      }
+    },
+    [idsToKeys, pin],
+  );
+
+  // The `pinnedId` prop. The same message under a new id is not pinned again.
+  const pinnedKey =
+    pinnedId === undefined ? undefined : idsToKeys.get(pinnedId);
+  const pinProps = useRef({ pinById, pinOpts, anchorKey });
+  useEffect(() => {
+    pinProps.current = { pinById, pinOpts, anchorKey };
+  }, [pinById, pinOpts, anchorKey]);
+  useEffect(() => {
+    if (pinnedId === undefined) {
+      unpin();
+      return;
+    }
+    const { pinById, pinOpts, anchorKey } = pinProps.current;
+    if (pinnedKey !== undefined && pinnedKey !== anchorKey) {
+      pinById(pinnedId, pinOpts);
+    }
+    // Keyed on the message, not on its id.
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [pinnedKey, pinnedId === undefined, unpin]);
+
   const keepMounted = useMemo(() => {
+    const pinnedIndexes = anchorIndex === undefined ? [] : [anchorIndex];
     if (keepMountedIndexes) {
-      return keepMountedIndexes;
+      return [...keepMountedIndexes, ...pinnedIndexes];
     }
     if (keepMountedIds) {
-      return keepMountedIds
-        .map(id => idsToIndexes.get(id))
-        .filter((index): index is number => index !== undefined);
+      return [
+        ...keepMountedIds
+          .map(id => idsToIndexes.get(id))
+          .filter((index): index is number => index !== undefined),
+        ...pinnedIndexes,
+      ];
     }
-    return [];
-  }, [keepMountedIndexes, keepMountedIds, idsToIndexes]);
+    return pinnedIndexes;
+  }, [keepMountedIndexes, keepMountedIds, idsToIndexes, anchorIndex]);
 
   const {
     newestSeenId,
@@ -174,6 +261,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
       viewportSize: virtualizerHandle.current?.viewportSize,
       atTop,
       atBottom,
+      pinnedId: heldPinnedId,
       idsToIndexes,
       indexesToIds,
       newestSeenId,
@@ -285,12 +373,28 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         this.scrollToIndex(0, opts);
       },
       scrollToBottom(opts?: ScrollToIndexOpts) {
+        const scroller = scrollerElement.current;
+        // With room under the messages, the bottom is the end of the room:
+        // a scroll to the last message would move the list up.
+        if (pinRoom.current > 0 && scroller) {
+          scroller.scrollTo({
+            top: scroller.scrollHeight,
+            behavior: opts?.smooth ? 'smooth' : 'auto',
+          });
+          return;
+        }
         this.scrollToIndex(-1, opts);
       },
+      pin: pinById,
+      unpin,
     }),
     [
       atTop,
       atBottom,
+      heldPinnedId,
+      pinById,
+      unpin,
+      pinRoom,
       idsToIndexes,
       indexesToIds,
       items.length,
@@ -365,7 +469,6 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     }
   }, [handlers, newer, onNewerMessages]);
 
-  const scrollerElement = useRef<HTMLDivElement | null>(null);
   const setScrollerElement = useCallback(
     (element: HTMLDivElement | null) => {
       scrollerElement.current = element;
@@ -381,7 +484,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
   /*
     The content can change its size without a change of the messages list:
     a streamed message grows, an image loads, a message expands.
-    The virtualizer sets the size of its container (the last child of the scroller)
+    The virtualizer sets the size of its container (the element before the pin spacer)
     after it measured the items, so we observe that container.
   */
   /*
@@ -392,17 +495,28 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
   */
   const bottomSize = useRef<number | null | undefined>(null);
   const contentResize = useRef({ handlers, onContentResize });
+  const syncPin = useRef(pinned.sync);
   useEffect(() => {
     contentResize.current = { handlers, onContentResize };
-  }, [handlers, onContentResize]);
+    syncPin.current = pinned.sync;
+    releasePin.current = () =>
+      onUnpin(
+        Object.create(handlers, {
+          pinnedId: { value: undefined, enumerable: true },
+        }) as ChatViewerHandle<M>,
+      );
+  }, [handlers, onContentResize, onUnpin, pinned.sync]);
 
   useEffect(() => {
-    const content = scrollerElement.current?.lastElementChild;
-    if (!content || typeof ResizeObserver === 'undefined') {
+    const scroller = scrollerElement.current;
+    const content = spacerElement.current?.previousElementSibling;
+    if (!scroller || !content || typeof ResizeObserver === 'undefined') {
       return;
     }
     let size: number | undefined;
     const observer = new ResizeObserver(() => {
+      // The room under a pinned message follows the content before the browser paints.
+      syncPin.current();
       const nextSize = virtualizerHandle.current?.scrollSize;
       const resized = size !== undefined && nextSize !== size;
       size = nextSize;
@@ -421,6 +535,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
       }
     });
     observer.observe(content);
+    observer.observe(scroller);
     return () => observer.disconnect();
   }, []);
 
@@ -429,7 +544,10 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
       void onScroll?.(offset);
 
       if (virtualizerHandle.current) {
-        const { viewportSize, scrollSize } = virtualizerHandle.current;
+        const { viewportSize } = virtualizerHandle.current;
+        // The room under a pinned message is part of the scrollable content.
+        const scrollSize =
+          virtualizerHandle.current.scrollSize + pinRoom.current;
 
         setAtTop(isAtTop(offset));
         setAtBottom(isAtBottom(offset, scrollSize, viewportSize));
@@ -462,6 +580,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
       historyEndOffset,
       onHistoryEndReached,
       handlers,
+      pinRoom,
     ],
   );
 
@@ -488,6 +607,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
             <Fragment key={key}>{element}</Fragment>
           ))}
         </Virtualizer>
+        <div ref={spacerElement} aria-hidden="true" style={PIN_SPACER_STYLE} />
       </div>
     </div>
   );

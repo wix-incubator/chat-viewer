@@ -8,6 +8,7 @@ import {
   followMessagesAtBottom,
   followMessagesBy,
   OnMessagesCallback,
+  pinMessagesBy,
 } from '../lib';
 import classes from './App.module.css';
 
@@ -23,7 +24,12 @@ interface Message {
   userpic: string;
 }
 
-type FollowStrategy = 'always' | 'never' | 'at-bottom' | 'only-received';
+type FollowStrategy =
+  | 'always'
+  | 'never'
+  | 'at-bottom'
+  | 'only-received'
+  | 'pin-sent';
 
 function userMessage(): Message {
   const sex = faker.person.sexType();
@@ -110,6 +116,12 @@ function App() {
         return followMessagesAtBottom();
       case 'only-received':
         return followMessagesBy(message => message.role === 'assistant');
+      case 'pin-sent':
+        // The sent message goes to the top; the answer fills the room under it.
+        return pinMessagesBy(message => message.role === 'user', {
+          offset: 12,
+          smooth: true,
+        });
       default:
         return () => {};
     }
@@ -121,13 +133,13 @@ function App() {
     setMessages(prev => [...prev, ...generateMessages(n)]);
 
   // A reply that grows in place, and gets its final id when it is complete.
-  const streamReply = () => {
+  const streamReply = (sentences = 12) => {
     const reply: Message = {
       ...assistantMessage(),
       clientId: faker.string.alphanumeric(10),
       content: '',
     };
-    const words = faker.lorem.sentences(12).split(' ');
+    const words = faker.lorem.sentences(sentences).split(' ');
     setMessages(prev => [...prev, reply]);
 
     let count = 0;
@@ -147,6 +159,28 @@ function App() {
       );
       if (done) clearInterval(timer);
     }, 80);
+  };
+
+  // A sent message that gets its final id from the "server", and then a streamed answer.
+  const ask = (sentences: number) => {
+    const question: Message = {
+      ...userMessage(),
+      clientId: faker.string.alphanumeric(10),
+      content: faker.lorem.sentence(),
+    };
+    setMessages(prev => [...prev, question]);
+    setTimeout(
+      () =>
+        setMessages(prev =>
+          prev.map(message =>
+            message.clientId === question.clientId
+              ? { ...message, id: faker.string.alphanumeric(10) }
+              : message,
+          ),
+        ),
+      300,
+    );
+    setTimeout(() => streamReply(sentences), 700);
   };
 
   const onContentResize = useMemo(
@@ -199,7 +233,12 @@ function App() {
           </div>
           <div className={classes.field}>
             <p>stream</p>
-            <button onClick={streamReply}>Reply</button>
+            <button onClick={() => streamReply()}>Reply</button>
+          </div>
+          <div className={classes.field}>
+            <p>ask</p>
+            <button onClick={() => ask(4)}>Short</button>
+            <button onClick={() => ask(60)}>Long</button>
           </div>
           <div className={classes.field}>
             <p>clear</p>
@@ -221,6 +260,7 @@ function App() {
               <option value="never">Never</option>
               <option value="at-bottom">At bottom</option>
               <option value="only-received">Only received</option>
+              <option value="pin-sent">Pin sent</option>
             </select>
           </div>
           <div className={classes.field}>

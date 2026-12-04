@@ -96,6 +96,20 @@ export type OnAffixCallback<
 export type ScrollToItemOpts = VirtuaScrollToIndexOpts;
 
 /**
+ * @interface
+ *
+ * Options for a pinned message.
+ *
+ * @property offset Space kept between the top of the viewport and the pinned message. Default: `0`.
+ *
+ * @property smooth If true, the scroll to the pinned message animates smoothly. Default: `false`.
+ */
+export type PinOpts = {
+  offset?: number;
+  smooth?: boolean;
+};
+
+/**
  * Props for the ChatViewer component.
  *
  * @typeParam M - The message type, which must extend {@link IdentifiableMessage}.
@@ -173,6 +187,27 @@ export interface ChatViewerProps<
    * @defaultValue The `id` of the message.
    */
   getKey?: (message: M) => string | number;
+
+  /**
+   * `id` of a message to keep at the top of the viewport, with room under it.
+   * The content that comes after the message fills the room, so a streamed answer does not move the list.
+   * The pin holds until the user scrolls away, {@link ChatViewerHandle.unpin} is called, or this prop changes.
+   * While the pin holds, the follow strategies do not scroll the chat.
+   *
+   * To pin new messages by a condition, use {@link pinMessagesBy} instead.
+   */
+  pinnedId?: M['id'];
+  /**
+   * {@link PinOpts} for {@link ChatViewerProps.pinnedId}.
+   */
+  pinOpts?: PinOpts;
+  /**
+   * Callback fired when the pin lets go of the list: the user scrolled away,
+   * or {@link ChatViewerHandle.unpin} was called.
+   *
+   * @param handle - {@link ChatViewerHandle} instance. Allows you to control the chat viewer.
+   */
+  onUnpin?: ChatCallback<M>;
 
   /**
    * The array of messages to display in the chat viewer.
@@ -349,6 +384,11 @@ export interface ChatViewerHandle<
    */
   atBottom: boolean;
   /**
+   * `id` of the pinned message, while the pin holds the list on it.
+   * See {@link ChatViewerProps.pinnedId}.
+   */
+  pinnedId: M['id'] | undefined;
+  /**
    * Map of message IDs to their corresponding indexes in the list.
    */
   idsToIndexes: Map<MessageId<M>, number>;
@@ -473,4 +513,16 @@ export interface ChatViewerHandle<
    * @param opts - Optional scroll options.
    */
   scrollToBottom(opts?: ScrollToItemOpts): void;
+  /**
+   * Pins a message to the top of the viewport and leaves room under it.
+   * See {@link ChatViewerProps.pinnedId}.
+   * @param id - The {@link MessageId} of the message to pin.
+   * @param opts - Optional {@link PinOpts}.
+   */
+  pin(id: M['id'], opts?: PinOpts): void;
+  /**
+   * Lets go of the pinned message. The room under it stays until the content fills it,
+   * so the list does not jump.
+   */
+  unpin(): void;
 }
