@@ -15,6 +15,8 @@ type OptionalProps =
   | 'scrollerClassName'
   | 'scrollerRef'
   | 'getKey'
+  | 'pinnedId'
+  | 'pinOpts'
   | 'overscan'
   | 'bufferSize'
   | 'ssrCount'
@@ -38,6 +40,8 @@ export function useProps<M extends IdentifiableMessage>(
     scrollerClassName: props.scrollerClassName,
     scrollerRef: props.scrollerRef,
     getKey: props.getKey,
+    pinnedId: props.pinnedId,
+    pinOpts: props.pinOpts,
 
     overscan: props.overscan,
     bufferSize: props.bufferSize,
@@ -59,5 +63,6 @@ export function useProps<M extends IdentifiableMessage>(
     onPrefixDisplay: props.onPrefixDisplay ?? (() => {}),
     onSuffixDisplay: props.onSuffixDisplay ?? followSuffixAtBottom<M>(),
     onContentResize: props.onContentResize ?? (() => {}),
+    onUnpin: props.onUnpin ?? (() => {}),
   };
 }

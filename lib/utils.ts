@@ -79,6 +79,18 @@ export const isAtBottom = (
 export const isAtTop = (offset: number) => offset < ZERO_OFFSET;
 
 /**
+ * Height of the room under the messages that lets a pinned message sit at the top of the viewport:
+ * what the viewport has left under the pinned position, less the content that is already there.
+ * It gets smaller as the content after the message grows, and it is 0 when that content fills the viewport.
+ * @internal
+ */
+export const getPinRoom = (
+  pinnedOffset: number,
+  viewportSize: number,
+  scrollSize: number,
+) => Math.max(0, Math.ceil(pinnedOffset + viewportSize - scrollSize));
+
+/**
  * Max frames to wait for content to stabilize (~166ms at 60fps).
  * Enough for React to commit DOM changes after async rendering.
  * @internal
@@ -98,6 +110,11 @@ export function stabilizeAtBottom<M extends IdentifiableMessage>(
   let iterations = 0;
 
   const shouldStabilize = () => {
+    // A pinned message holds the list: nothing scrolls it to the bottom.
+    if (chat.pinnedId !== undefined) {
+      return;
+    }
+
     const currentScrollSize = chat.scrollSize ?? 0;
     const viewportSize = chat.viewportSize ?? 0;
     const scrollOffset = chat.scrollOffset ?? 0;
