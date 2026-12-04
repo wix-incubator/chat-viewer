@@ -9,18 +9,10 @@ import {
 import type { VirtualizerHandle } from 'virtua';
 
 import type { PinOpts } from '../types';
-import { getPinRoom } from '../utils';
+import { USER_SCROLL_EVENTS, getPinRoom } from '../utils';
 
 /** A smooth scroll to the pinned message gets this long before the pin is enforced. */
 const SETTLE_MS = 700;
-
-/** User input on the scroller that takes the list away from the pinned message. */
-const RELEASE_EVENTS = [
-  'wheel',
-  'touchmove',
-  'keydown',
-  'pointerdown',
-] as const;
 
 type Key = string | number;
 
@@ -161,13 +153,15 @@ export function usePinnedMessage({
         timer = setTimeout(settled, SETTLE_MS);
       });
     });
-    RELEASE_EVENTS.forEach(type =>
+    USER_SCROLL_EVENTS.forEach(type =>
       scroller.addEventListener(type, stop, { passive: true }),
     );
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(timer);
-      RELEASE_EVENTS.forEach(type => scroller.removeEventListener(type, stop));
+      USER_SCROLL_EVENTS.forEach(type =>
+        scroller.removeEventListener(type, stop),
+      );
     };
     // Keyed on the pin: `measure` and `sync` change with the content.
     // oxlint-disable-next-line react-hooks/exhaustive-deps

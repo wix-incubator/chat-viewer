@@ -144,3 +144,15 @@ export function stabilizeAtBottom<M extends IdentifiableMessage>(
 
   requestAnimationFrame(shouldStabilize);
 }
+
+/**
+ * Input on the scroller that means the user scrolls the list.
+ * It lets go of a pinned message and stops a scroll to the bottom.
+ * @internal
+ */
+export const USER_SCROLL_EVENTS = [
+  'wheel',
+  'touchmove',
+  'keydown',
+  'pointerdown',
+] as const;

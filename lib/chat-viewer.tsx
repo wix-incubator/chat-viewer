@@ -42,6 +42,7 @@ import {
   isAtTop,
   normalizeNegativeIndex,
   toItem,
+  USER_SCROLL_EVENTS,
 } from './utils';
 
 /**
@@ -54,14 +55,6 @@ import {
 */
 /** A scroll to the bottom that ended above it is repeated this many times at most. */
 const MAX_BOTTOM_RETRIES = 3;
-
-/** Input on the scroller that means the user scrolls the list. */
-const USER_SCROLL_EVENTS = [
-  'wheel',
-  'touchmove',
-  'keydown',
-  'pointerdown',
-] as const;
 
 const PIN_SPACER_STYLE: CSSProperties = {
   flex: 'none',
