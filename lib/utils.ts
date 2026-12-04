@@ -53,8 +53,10 @@ export const getViewportEndOffset = (
 export const toItem = <M extends IdentifiableMessage>(
   id: MessageId<M> | AffixId,
   element: ReactNode,
+  key: string | number = id,
 ) => ({
   id,
+  key,
   element,
 });
 

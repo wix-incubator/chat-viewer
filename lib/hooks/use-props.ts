@@ -13,6 +13,8 @@ type OptionalProps =
   | 'className'
   | 'scrollerStyle'
   | 'scrollerClassName'
+  | 'scrollerRef'
+  | 'getKey'
   | 'overscan'
   | 'bufferSize'
   | 'ssrCount'
@@ -34,6 +36,8 @@ export function useProps<M extends IdentifiableMessage>(
     className: props.className,
     scrollerStyle: props.scrollerStyle,
     scrollerClassName: props.scrollerClassName,
+    scrollerRef: props.scrollerRef,
+    getKey: props.getKey,
 
     overscan: props.overscan,
     bufferSize: props.bufferSize,
@@ -54,5 +58,6 @@ export function useProps<M extends IdentifiableMessage>(
     onAtBottom: props.onAtBottom ?? (() => {}),
     onPrefixDisplay: props.onPrefixDisplay ?? (() => {}),
     onSuffixDisplay: props.onSuffixDisplay ?? followSuffixAtBottom<M>(),
+    onContentResize: props.onContentResize ?? (() => {}),
   };
 }

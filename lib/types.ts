@@ -119,6 +119,11 @@ export interface ChatViewerProps<
    * Class name for the scrollable container.
    */
   scrollerClassName?: string;
+  /**
+   * Ref to the scrollable container element.
+   * Use it to measure the scroller or to listen to its DOM events.
+   */
+  scrollerRef?: Ref<HTMLDivElement>;
 
   /**
    * Alignment of the chat list. Determines whether new messages appear at the top or bottom.
@@ -156,6 +161,18 @@ export interface ChatViewerProps<
    * {@link MessageId}s of messages to keep mounted even when out of view.
    */
   keepMountedIds?: MessageId<M>[];
+
+  /**
+   * Returns a stable key for a message. Use it when the `id` of a message can change,
+   * for example when an optimistic message gets its id from the server.
+   * A message that keeps its key keeps its rendered element and its state,
+   * and it is not reported as a new message to {@link ChatViewerProps.onNewerMessages}
+   * or {@link ChatViewerProps.onOlderMessages}.
+   *
+   * @param message - The message to get the key for.
+   * @defaultValue The `id` of the message.
+   */
+  getKey?: (message: M) => string | number;
 
   /**
    * The array of messages to display in the chat viewer.
@@ -271,6 +288,24 @@ export interface ChatViewerProps<
    * @defaultValue {@link followSuffixAtBottom} - scrolls to the bottom when viewport when suffix is displayed at the bottom of the history.
    */
   onSuffixDisplay?: OnAffixCallback<M>;
+  /**
+   * Callback fired when the size of the rendered content changes,
+   * for example when a streamed message grows or an image loads.
+   * {@link ChatViewerHandle.atBottom} still has the value from before the change,
+   * so {@link followAtBottom} keeps the chat at the bottom while the content grows.
+   *
+   * @example
+   * ```tsx
+   * <ChatViewer
+   *   messages={messages}
+   *   renderMessage={renderMessage}
+   *   onContentResize={followAtBottom()}
+   * />
+   * ```
+   *
+   * @param handle - {@link ChatViewerHandle} instance. Allows you to control the chat viewer.
+   */
+  onContentResize?: ChatCallback<M>;
 }
 
 /**
