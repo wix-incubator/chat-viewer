@@ -161,6 +161,12 @@ export interface ChatViewerProps<
    * {@link MessageId}s of messages to keep mounted even when out of view.
    */
   keepMountedIds?: MessageId<M>[];
+  /**
+   * Time in milliseconds that a message must remain visible before it is marked as seen.
+   *
+   * @defaultValue 100
+   */
+  seenDelayMs?: number;
 
   /**
    * Returns a stable key for a message. Use it when the `id` of a message can change,
