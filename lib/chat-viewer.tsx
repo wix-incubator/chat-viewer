@@ -52,6 +52,17 @@ import {
   The room under a pinned message. Not a scroll anchor: the browser would scroll the list
   to keep the spacer in place each time the content above it grows.
 */
+/** A scroll to the bottom that ended above it is repeated this many times at most. */
+const MAX_BOTTOM_RETRIES = 3;
+
+/** Input on the scroller that means the user scrolls the list. */
+const USER_SCROLL_EVENTS = [
+  'wheel',
+  'touchmove',
+  'keydown',
+  'pointerdown',
+] as const;
+
 const PIN_SPACER_STYLE: CSSProperties = {
   flex: 'none',
   height: 0,
@@ -99,6 +110,12 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
   const handle = ref as Ref<ChatViewerHandle<M>>;
   const virtualizerHandle = useRef<VirtualizerHandle>(null);
   const scrollerElement = useRef<HTMLDivElement | null>(null);
+  // False until the browser measured the content for the first time.
+  // Without a ResizeObserver there is no such moment to wait for.
+  const measured = useRef(typeof ResizeObserver === 'undefined');
+  // How many times a scroll that ended above the bottom is sent to the bottom again.
+  // 0 when the last scroll was not `scrollToBottom`, or the user took over.
+  const bottomRetries = useRef(0);
   const spacerElement = useRef<HTMLDivElement | null>(null);
   const [atTop, setAtTop] = useState(false);
   const [atBottom, setAtBottom] = useState(true);
@@ -352,12 +369,16 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         }
       },
       scrollToOffset(offset: number) {
+        bottomRetries.current = 0;
         virtualizerHandle.current?.scrollTo(offset);
       },
       scrollToIndex(index: number, opts: ScrollToIndexOpts) {
+        bottomRetries.current = 0;
         virtualizerHandle.current?.scrollToIndex(
           normalizeNegativeIndex(index, items.length),
-          opts,
+          // A smooth scroll goes to an offset that is known when it starts.
+          // Before the first measurement that offset comes from estimated sizes.
+          measured.current || !opts?.smooth ? opts : { ...opts, smooth: false },
         );
       },
       scrollToId(id: MessageId<M>, opts: ScrollToIndexOpts) {
@@ -367,6 +388,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         }
       },
       scrollBy(offset: number) {
+        bottomRetries.current = 0;
         virtualizerHandle.current?.scrollBy(offset);
       },
       scrollToTop(opts?: ScrollToIndexOpts) {
@@ -379,13 +401,17 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         if (pinRoom.current > 0 && scroller) {
           scroller.scrollTo({
             top: scroller.scrollHeight,
-            behavior: opts?.smooth ? 'smooth' : 'auto',
+            behavior: opts?.smooth && measured.current ? 'smooth' : 'auto',
           });
-          return;
+        } else {
+          this.scrollToIndex(-1, opts);
         }
-        this.scrollToIndex(-1, opts);
+        bottomRetries.current = MAX_BOTTOM_RETRIES;
       },
-      pin: pinById,
+      pin(id: M['id'], opts?: PinOpts) {
+        bottomRetries.current = 0;
+        pinById(id, opts);
+      },
       unpin,
     }),
     [
@@ -515,6 +541,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     }
     let size: number | undefined;
     const observer = new ResizeObserver(() => {
+      measured.current = true;
       // The room under a pinned message follows the content before the browser paints.
       syncPin.current();
       const nextSize = virtualizerHandle.current?.scrollSize;
@@ -538,6 +565,51 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     observer.observe(scroller);
     return () => observer.disconnect();
   }, []);
+
+  // The user took over: the list stays where they put it.
+  useEffect(() => {
+    const scroller = scrollerElement.current;
+    if (!scroller) {
+      return;
+    }
+    const stop = () => {
+      bottomRetries.current = 0;
+    };
+    USER_SCROLL_EVENTS.forEach(type =>
+      scroller.addEventListener(type, stop, { passive: true }),
+    );
+    return () =>
+      USER_SCROLL_EVENTS.forEach(type =>
+        scroller.removeEventListener(type, stop),
+      );
+  }, []);
+
+  /*
+    A scroll to the bottom can end above it: sizes that change while a smooth scroll runs
+    stop the scroll, and its target was the bottom at the time it started.
+  */
+  const handleScrollEnd = useCallback(() => {
+    const virtualizer = virtualizerHandle.current;
+    const retries = bottomRetries.current;
+    if (retries > 0 && virtualizer) {
+      const atEnd = isAtBottom(
+        virtualizer.scrollOffset,
+        virtualizer.scrollSize + pinRoom.current,
+        virtualizer.viewportSize,
+      );
+      if (atEnd) {
+        bottomRetries.current = 0;
+      } else {
+        // The real scroll size: the offsets of items that are not measured yet are estimates.
+        const scroller = scrollerElement.current;
+        if (scroller) {
+          scroller.scrollTop = scroller.scrollHeight;
+        }
+        bottomRetries.current = retries - 1;
+      }
+    }
+    void onScrollEnd?.();
+  }, [onScrollEnd, pinRoom]);
 
   const handleScroll = useCallback(
     (offset: number) => {
@@ -601,7 +673,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
           keepMounted={keepMounted}
           ssrCount={ssrCount}
           onScroll={handleScroll}
-          onScrollEnd={onScrollEnd}
+          onScrollEnd={handleScrollEnd}
         >
           {items.map(({ key, element }) => (
             <Fragment key={key}>{element}</Fragment>
