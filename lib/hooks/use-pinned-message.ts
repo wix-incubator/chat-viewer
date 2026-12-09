@@ -61,7 +61,12 @@ export function usePinnedMessage({
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   // The pin holds until the user takes the list away. The room stays after that.
   const [held, setHeld] = useState(false);
-  const state = useRef({ held: false, settling: false, placed: false });
+  const state = useRef<{
+    held: boolean;
+    settling: boolean;
+    placed: boolean;
+    key?: Key;
+  }>({ held: false, settling: false, placed: false });
   const room = useRef(0);
   const seq = useRef(0);
 
@@ -169,7 +174,7 @@ export function usePinnedMessage({
 
   const pin = useCallback((key: Key, opts: PinOpts = {}) => {
     seq.current += 1;
-    state.current = { held: true, settling: false, placed: false };
+    state.current = { held: true, settling: false, placed: false, key };
     setHeld(true);
     setAnchor({
       key,
@@ -179,17 +184,34 @@ export function usePinnedMessage({
     });
   }, []);
 
+  const getHeldKey = useCallback(
+    () => (state.current.held ? state.current.key : undefined),
+    [],
+  );
+
+  /** Lets go of the pin and drops the room that the content has not filled. */
+  const clear = useCallback(() => {
+    stop();
+    setAnchor(null);
+  }, [stop]);
+
   return {
     /** Key of the message the room belongs to. */
     anchorKey: anchor?.key,
     /** Index of that message in the virtualizer. */
     anchorIndex: index,
+    /**
+     * Key of the message the pin holds the list on, as of now: set when `pin` is called,
+     * before the render that shows it.
+     */
+    getHeldKey,
     /** True while the pin holds the list on the message. */
     held: held && Boolean(anchor),
     /** Current height of the room. */
     room,
     pin,
     unpin: stop,
+    clear,
     sync,
   };
 }
