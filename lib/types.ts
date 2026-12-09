@@ -191,7 +191,11 @@ export interface ChatViewerProps<
   /**
    * `id` of a message to keep at the top of the viewport, with room under it.
    * The content that comes after the message fills the room, so a streamed answer does not move the list.
-   * The pin holds until the user scrolls away, {@link ChatViewerHandle.unpin} is called, or this prop changes.
+   * The pin holds until the user scrolls away, the list is scrolled through the handle
+   * ({@link ChatViewerHandle.scrollToId}, {@link ChatViewerHandle.scrollToBottom} and the like),
+   * {@link ChatViewerHandle.unpin} is called, or this prop changes.
+   * Set to `undefined`, it lets go of the pin and drops the room the content has not filled:
+   * no content is coming for it. A pin let go of any other way keeps the room, so the list does not jump.
    * While the pin holds, the follow strategies do not scroll the chat.
    *
    * To pin new messages by a condition, use {@link pinMessagesBy} instead.
@@ -203,7 +207,8 @@ export interface ChatViewerProps<
   pinOpts?: PinOpts;
   /**
    * Callback fired when the pin lets go of the list: the user scrolled away,
-   * or {@link ChatViewerHandle.unpin} was called.
+   * the list was scrolled through the handle, {@link ChatViewerHandle.unpin} was called,
+   * or {@link ChatViewerProps.pinnedId} was cleared.
    *
    * @param handle - {@link ChatViewerHandle} instance. Allows you to control the chat viewer.
    */
@@ -483,11 +488,14 @@ export interface ChatViewerHandle<
   getIdSize(id: MessageId<M>): number | undefined;
   /**
    * Scrolls to the specified offset.
+   * Like the other scroll methods, it lets go of a pinned message, and does nothing
+   * when the list is at that offset already.
    * @param offset - The scroll offset to scroll to.
    */
   scrollToOffset(offset: number): void;
   /**
-   * Scrolls to the specified index.
+   * Scrolls to the specified index. It lets go of a pinned message, and does nothing
+   * when the list is there already.
    * @param index - The index to scroll to.
    * @param opts - Optional scroll options.
    */
@@ -509,7 +517,7 @@ export interface ChatViewerHandle<
    */
   scrollToTop(opts?: ScrollToItemOpts): void;
   /**
-   * Scrolls to the bottom of the messages list.
+   * Scrolls to the bottom of the messages list. It lets go of a pinned message.
    * @param opts - Optional scroll options.
    */
   scrollToBottom(opts?: ScrollToItemOpts): void;

@@ -194,11 +194,15 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     keysToIndexes,
     onRelease: onPinRelease,
   });
-  const { pin, unpin, anchorIndex, anchorKey, room: pinRoom } = pinned;
-  const heldPinnedId =
-    pinned.held && anchorIndex !== undefined
-      ? (indexesToIds.get(anchorIndex) as M['id'] | undefined)
-      : undefined;
+  const {
+    pin,
+    unpin,
+    clear,
+    getHeldKey,
+    anchorIndex,
+    anchorKey,
+    room: pinRoom,
+  } = pinned;
 
   const pinById = useCallback(
     (id: M['id'], opts?: PinOpts) => {
@@ -211,6 +215,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
   );
 
   // The `pinnedId` prop. The same message under a new id is not pinned again.
+  // Cleared, it drops the room too: the app ended the pin, so nothing will fill it.
   const pinnedKey =
     pinnedId === undefined ? undefined : idsToKeys.get(pinnedId);
   const pinProps = useRef({ pinById, pinOpts, anchorKey });
@@ -219,7 +224,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
   }, [pinById, pinOpts, anchorKey]);
   useEffect(() => {
     if (pinnedId === undefined) {
-      unpin();
+      clear();
       return;
     }
     const { pinById, pinOpts, anchorKey } = pinProps.current;
@@ -228,7 +233,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     }
     // Keyed on the message, not on its id.
     // oxlint-disable-next-line react-hooks/exhaustive-deps
-  }, [pinnedKey, pinnedId === undefined, unpin]);
+  }, [pinnedKey, pinnedId === undefined, clear]);
 
   const keepMounted = useMemo(() => {
     const pinnedIndexes = anchorIndex === undefined ? [] : [anchorIndex];
@@ -262,8 +267,96 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     messages,
   );
 
-  const handlers = useMemo<ChatViewerHandle<M>>(
-    () => ({
+  /*
+    The content size at which the chat was last known to be at the bottom:
+    `null` before the first scroll event, `undefined` after the user scrolled away
+    or the list was sent somewhere else than the bottom.
+    `atBottom` comes from scroll events, and the scroll event of our own "scroll to bottom"
+    can arrive after the content grew again. This value does not have that race.
+  */
+  const bottomSize = useRef<number | null | undefined>(null);
+
+  /** The furthest the list scrolls. The room under a pinned message is part of it. */
+  const getMaxOffset = useCallback(() => {
+    const virtualizer = virtualizerHandle.current;
+    return virtualizer
+      ? Math.max(
+          0,
+          virtualizer.scrollSize + pinRoom.current - virtualizer.viewportSize,
+        )
+      : 0;
+  }, [pinRoom]);
+
+  /** Where a scroll to an item ends: virtua's target, clamped to what the list can reach. */
+  const getItemTarget = useCallback(
+    (index: number, opts?: ScrollToIndexOpts) => {
+      const virtualizer = virtualizerHandle.current;
+      const scroller = scrollerElement.current;
+      if (!virtualizer || !scroller) {
+        return;
+      }
+      const size = virtualizer.getItemSize(index);
+      const { viewportSize } = virtualizer;
+      const align =
+        opts?.align === 'end'
+          ? size - viewportSize
+          : opts?.align === 'center'
+            ? (size - viewportSize) / 2
+            : 0;
+      const target =
+        virtualizer.getItemOffset(index) + align + (opts?.offset ?? 0);
+      return Math.min(getMaxOffset(), Math.max(0, target));
+    },
+    [getMaxOffset],
+  );
+
+  /*
+    A scroll the handle is asked for.
+    It lets go of a pinned message: the app takes the list somewhere else.
+    A scroll that would not move the list is not started. Virtua leaves its scrolling state
+    only on a scroll event, and a list that does not move fires none: a smooth scroll would
+    keep the list's range locked and hold back size corrections.
+  */
+  const startScroll = useCallback(
+    (target: number | undefined) => {
+      unpin();
+      const scroller = scrollerElement.current;
+      if (target === undefined || !scroller) {
+        bottomRetries.current = 0;
+        return true;
+      }
+      // Before the first measurement the sizes are estimates: the target is not known yet.
+      const known =
+        measured.current && (virtualizerHandle.current?.viewportSize ?? 0) > 0;
+      if (known && Math.abs(target - scroller.scrollTop) < 1) {
+        // A scroll to the bottom that is still on its way keeps going there.
+        return false;
+      }
+      bottomRetries.current = 0;
+      if (getMaxOffset() - target >= 1) {
+        // Not to the bottom: the followers do not pull the list back meanwhile.
+        bottomSize.current = undefined;
+      }
+      return true;
+    },
+    [unpin, getMaxOffset],
+  );
+
+  const handlers = useMemo<ChatViewerHandle<M>>(() => {
+    /** Scrolls to an item. False when the list is there already and nothing scrolled. */
+    const scrollIndex = (index: number, opts?: ScrollToIndexOpts) => {
+      if (!startScroll(getItemTarget(index, opts))) {
+        return false;
+      }
+      virtualizerHandle.current?.scrollToIndex(
+        index,
+        // A smooth scroll goes to an offset that is known when it starts.
+        // Before the first measurement that offset comes from estimated sizes.
+        measured.current || !opts?.smooth ? opts : { ...opts, smooth: false },
+      );
+      return true;
+    };
+    return {
       virtualizerHandle: virtualizerHandle.current,
       vListHandle: virtualizerHandle.current,
       scrollOffset: virtualizerHandle.current?.scrollOffset,
@@ -271,7 +364,15 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
       viewportSize: virtualizerHandle.current?.viewportSize,
       atTop,
       atBottom,
-      pinnedId: heldPinnedId,
+      // As of now, not as of the last render: a follower that waits a frame before it scrolls
+      // sees a pin set meanwhile.
+      get pinnedId() {
+        const key = getHeldKey();
+        const index = key === undefined ? undefined : keysToIndexes.get(key);
+        return index === undefined
+          ? undefined
+          : (indexesToIds.get(index) as M['id'] | undefined);
+      },
       idsToIndexes,
       indexesToIds,
       newestSeenId,
@@ -362,17 +463,12 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         }
       },
       scrollToOffset(offset: number) {
-        bottomRetries.current = 0;
-        virtualizerHandle.current?.scrollTo(offset);
+        if (startScroll(Math.min(getMaxOffset(), Math.max(0, offset)))) {
+          virtualizerHandle.current?.scrollTo(offset);
+        }
       },
       scrollToIndex(index: number, opts: ScrollToIndexOpts) {
-        bottomRetries.current = 0;
-        virtualizerHandle.current?.scrollToIndex(
-          normalizeNegativeIndex(index, items.length),
-          // A smooth scroll goes to an offset that is known when it starts.
-          // Before the first measurement that offset comes from estimated sizes.
-          measured.current || !opts?.smooth ? opts : { ...opts, smooth: false },
-        );
+        scrollIndex(normalizeNegativeIndex(index, items.length), opts);
       },
       scrollToId(id: MessageId<M>, opts: ScrollToIndexOpts) {
         const index = idsToIndexes.get(id);
@@ -381,8 +477,7 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         }
       },
       scrollBy(offset: number) {
-        bottomRetries.current = 0;
-        virtualizerHandle.current?.scrollBy(offset);
+        this.scrollToOffset((scrollerElement.current?.scrollTop ?? 0) + offset);
       },
       scrollToTop(opts?: ScrollToIndexOpts) {
         this.scrollToIndex(0, opts);
@@ -392,12 +487,17 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         // With room under the messages, the bottom is the end of the room:
         // a scroll to the last message would move the list up.
         if (pinRoom.current > 0 && scroller) {
+          if (!startScroll(getMaxOffset())) {
+            return;
+          }
           scroller.scrollTo({
             top: scroller.scrollHeight,
             behavior: opts?.smooth && measured.current ? 'smooth' : 'auto',
           });
-        } else {
-          this.scrollToIndex(-1, opts);
+        } else if (
+          !scrollIndex(normalizeNegativeIndex(-1, items.length), opts)
+        ) {
+          return;
         }
         bottomRetries.current = MAX_BOTTOM_RETRIES;
       },
@@ -406,23 +506,26 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
         pinById(id, opts);
       },
       unpin,
-    }),
-    [
-      atTop,
-      atBottom,
-      heldPinnedId,
-      pinById,
-      unpin,
-      pinRoom,
-      idsToIndexes,
-      indexesToIds,
-      items.length,
-      newestSeenId,
-      newestSeenIndex,
-      oldestSeenId,
-      oldestSeenIndex,
-    ],
-  );
+    };
+  }, [
+    atTop,
+    atBottom,
+    getHeldKey,
+    keysToIndexes,
+    pinById,
+    unpin,
+    pinRoom,
+    startScroll,
+    getItemTarget,
+    getMaxOffset,
+    idsToIndexes,
+    indexesToIds,
+    items.length,
+    newestSeenId,
+    newestSeenIndex,
+    oldestSeenId,
+    oldestSeenIndex,
+  ]);
 
   useImperativeHandle<ChatViewerHandle<M>, ChatViewerHandle<M>>(
     handle,
@@ -506,13 +609,6 @@ function ChatViewerWithRef<M extends IdentifiableMessage>(
     The virtualizer sets the size of its container (the element before the pin spacer)
     after it measured the items, so we observe that container.
   */
-  /*
-    The content size at which the chat was last known to be at the bottom:
-    `null` before the first scroll event, `undefined` after the user scrolled away.
-    `atBottom` comes from scroll events, and the scroll event of our own "scroll to bottom"
-    can arrive after the content grew again. This value does not have that race.
-  */
-  const bottomSize = useRef<number | null | undefined>(null);
   const contentResize = useRef({ handlers, onContentResize });
   const syncPin = useRef(pinned.sync);
   useEffect(() => {

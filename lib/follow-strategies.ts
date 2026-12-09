@@ -2,6 +2,7 @@ import type {
   PinOpts,
   ScrollToItemOpts,
   ChatCallback,
+  ChatViewerHandle,
   IdentifiableMessage,
   OnAffixCallback,
   OnMessagesCallback,
@@ -12,6 +13,19 @@ import { stabilizeAtBottom } from './utils';
  * Options for scrolling to a specific index or message in the chat viewer.
  */
 const DEFAULT_SCROLL_OPTS: ScrollToItemOpts = { align: 'end' };
+
+/**
+ * A follower scrolls a frame after it decided to: a message pinned meanwhile keeps the list.
+ * A scroll through the handle would let go of it.
+ */
+const scrollUnlessPinned = <M extends IdentifiableMessage>(
+  chat: ChatViewerHandle<M>,
+  opts: ScrollToItemOpts,
+) => {
+  if (chat.pinnedId === undefined) {
+    chat.scrollToBottom(opts);
+  }
+};
 
 /**
  * A helper function that creates a callback to scroll to the bottom of the chat viewer when the chat is at the bottom.
@@ -26,7 +40,7 @@ export function followAtBottom<M extends IdentifiableMessage>(
 ): ChatCallback<M> {
   return chat => {
     if (chat.atBottom && chat.pinnedId === undefined) {
-      return requestAnimationFrame(() => chat.scrollToBottom(opts));
+      return requestAnimationFrame(() => scrollUnlessPinned(chat, opts));
     }
   };
 }
@@ -97,7 +111,7 @@ export function followMessagesAtBottom<M extends IdentifiableMessage>(
 ): OnMessagesCallback<M> {
   return chat => {
     if (chat.atBottom && chat.pinnedId === undefined) {
-      return requestAnimationFrame(() => chat.scrollToBottom(opts));
+      return requestAnimationFrame(() => scrollUnlessPinned(chat, opts));
     }
   };
 }
@@ -148,7 +162,7 @@ export function followSuffixAtBottom<M extends IdentifiableMessage>(
 ): OnAffixCallback<M> {
   return (chat, suffixVisible) => {
     if (suffixVisible && chat.atBottom && chat.pinnedId === undefined) {
-      return requestAnimationFrame(() => chat.scrollToBottom(opts));
+      return requestAnimationFrame(() => scrollUnlessPinned(chat, opts));
     }
   };
 }
